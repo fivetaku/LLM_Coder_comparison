@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Particle Fireworks Simulation</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+
+        body {
+            background: #0a0a0a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        canvas {
+            display: block;
+            background: radial-gradient(ellipse at center, #1a1a2e 0%, #0a0a0a 100%);
+        }
+
+        .controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 14px;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 15px;
+            border-radius: 8px;
+            backdrop-filter: blur(10px);
+            user-select: none;
+        }
+
+        .controls h3 {
+            margin-bottom: 10px;
+            color: #fff;
+            font-size: 16px;
+        }
+
+        .controls p {
+            margin: 5px 0;
+            line-height: 1.5;
+        }
+
+        .stats {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 12px;
+            font-family: 'Courier New', monospace;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 10px;
+            border-radius: 8px;
+            backdrop-filter: blur(10px);
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+
+    <div class="controls">
+        <h3>🎆 Particle Fireworks</h3>
+        <p><strong>Click anywhere</strong> to spawn fireworks</p>
+        <p><strong>Auto-spawn:</strong> Every 0.8 seconds</p>
+    </div>
+
+    <div class="stats" id="stats">
+        Particles: 0<br>
+        FPS: 60
+    </div>
+
+    <script>
+        // ============================================
+        // Canvas Setup
+        // ============================================
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        // Set canvas to full window size
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+        // ============================================
+        // Particle Class
+        // ============================================
+        class Particle {
+            constructor(x, y, hue) {
+                // Position
+                this.x = x;
+                this.y = y;
+
+                // Random explosion velocity (radial burst)
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 8 + 4; // 4-12 pixels per frame
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+
+                // Acceleration
+                this.gravity = 0.15; // Pixels per frame squared
+                this.friction = 0.99; // Velocity multiplier (air resistance)
+
+                // Visual properties
+                this.hue = hue;
+                this.saturation = 100;
+                this.lightness = 50 + Math.random() * 20; // 50-70%
+                this.alpha = 1;
+                this.radius = Math.random() * 2 + 1.5; // 1.5-3.5px
+
+                // Physics properties
+                this.bounceCoefficient = 0.6 + Math.random() * 0.2; // 0.6-0.8 energy retention
+                this.lifetime = 0;
+                this.maxLifetime = 120 + Math.random() * 60; // 120-180 frames
+            }
+
+            update() {
+                // Apply gravity
+                this.vy += this.gravity;
+
+                // Apply friction (air resistance)
+                this.vx *= this.friction;
+                this.vy *= this.friction;
+
+                // Update position
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // Bottom bounce with energy loss
+                if (this.y + this.radius > canvas.height) {
+                    this.y = canvas.height - this.radius;
+                    this.vy *= -this.bounceCoefficient; // Reverse and reduce velocity
+
+                    // Add slight horizontal bounce variation for realism
+                    this.vx *= 0.9;
+
+                    // Prevent tiny bounces (settle when energy is low)
+                    if (Math.abs(this.vy) < 0.5) {
+                        this.vy = 0;
+                    }
+                }
+
+                // Side bounces (optional containment)
+                if (this.x + this.radius > canvas.width || this.x - this.radius < 0) {
+                    this.vx *= -this.bounceCoefficient;
+                    this.x = Math.max(this.radius, Math.min(canvas.width - this.radius, this.x));
+                }
+
+                // Fade out over lifetime
+                this.lifetime++;
+                const lifeRatio = this.lifetime / this.maxLifetime;
+                this.alpha = 1 - lifeRatio;
+
+                // Shrink slightly over time
+                this.radius = Math.max(0.5, this.radius - 0.01);
+
+                return this.alpha > 0; // Return true if still alive
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = `hsla(${this.hue}, ${this.saturation}%, ${this.lightness}%, ${this.alpha})`;
+                ctx.fill();
+
+                // Add glow effect
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = `hsla(${this.hue}, ${this.saturation}%, ${this.lightness}%, ${this.alpha * 0.8})`;
+                ctx.fill();
+                ctx.shadowBlur = 0; // Reset shadow
+            }
+        }
+
+        // ============================================
+        // Particle System
+        // ============================================
+        let particles = [];
+        let hue = 0; // Global hue for rainbow cycling
+        let lastSpawnTime = 0;
+        const AUTO_SPAWN_INTERVAL = 800; // milliseconds
+
+        // FPS tracking
+        let lastFrameTime = performance.now();
+        let fps = 60;
+
+        function spawnFirework(x, y) {
+            const particleCount = 60 + Math.random() * 40; // 60-100 particles
+            const currentHue = hue;
+
+            for (let i = 0; i < particleCount; i++) {
+                // Add slight hue variation for each particle
+                const particleHue = (currentHue + Math.random() * 30 - 15) % 360;
+                particles.push(new Particle(x, y, particleHue));
+            }
+        }
+
+        // ============================================
+        // Animation Loop
+        // ============================================
+        function animate(timestamp) {
+            // Calculate FPS
+            const deltaTime = timestamp - lastFrameTime;
+            lastFrameTime = timestamp;
+            fps = Math.round(1000 / deltaTime);
+
+            // Trail effect: semi-transparent black rectangle instead of clearing
+            // This creates the fading trail effect
+            ctx.fillStyle = 'rgba(10, 10, 10, 0.15)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Update and draw particles
+            particles = particles.filter(particle => {
+                const isAlive = particle.update();
+                if (isAlive) {
+                    particle.draw();
+                }
+                return isAlive;
+            });
+
+            // Auto-spawn fireworks at center
+            if (timestamp - lastSpawnTime > AUTO_SPAWN_INTERVAL) {
+                spawnFirework(canvas.width / 2, canvas.height / 2);
+                lastSpawnTime = timestamp;
+            }
+
+            // Cycle hue for rainbow effect (0-360 degrees)
+            hue = (hue + 0.5) % 360;
+
+            // Update stats
+            document.getElementById('stats').innerHTML = `
+                Particles: ${particles.length}<br>
+                FPS: ${fps}
+            `;
+
+            requestAnimationFrame(animate);
+        }
+
+        // ============================================
+        // Event Listeners
+        // ============================================
+        canvas.addEventListener('click', (e) => {
+            spawnFirework(e.clientX, e.clientY);
+        });
+
+        // Touch support for mobile
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            spawnFirework(touch.clientX, touch.clientY);
+        });
+
+        // ============================================
+        // Initialize
+        // ============================================
+        // Spawn initial firework
+        spawnFirework(canvas.width / 2, canvas.height / 2);
+
+        // Start animation loop
+        requestAnimationFrame(animate);
+    </script>
+</body>
+</html>
